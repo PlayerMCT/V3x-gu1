@@ -1,3 +1,5 @@
+-- Made by V3x --
+
 local ACCENT = Color3.fromRGB(128, 101, 255)
 local ACCENT_HOVER = Color3.fromRGB(161, 140, 255)
 
