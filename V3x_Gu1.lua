@@ -149,28 +149,71 @@ for i, data in ipairs(pageButtons) do
     end)
 end
 
+-- Red buttons identify features that are empty, reference missing functions,
+-- require server authority/remotes, or otherwise cannot work in this client GUI.
+local unavailableButtons = {
+    ["Insta KO"] = "Requires server authority",
+    ["Fire Punch"] = "Client-side touch effects cannot reliably damage other players",
+    ["Ban Hammer"] = "Clients cannot ban other players",
+    ["Throw"] = "Other-player physics requires server authority",
+    ["Boom Punch"] = "Client explosions cannot damage other players",
+    ["Nuke Fist"] = "Client explosions cannot damage other players",
+    ["Crash"] = "Server-crashing action is unavailable",
+    ["Lag"] = "Server-disrupting action is unavailable",
+    ["Anchor All"] = "Client-only; cannot change server-owned parts",
+    ["Bouncy"] = "Uses an unsupported BasePart.Elasticity property",
+    ["Delete All"] = "Client-only; cannot delete server-owned parts",
+    ["God"] = "Client health changes do not grant server-side god mode",
+    ["Spawn Parts"] = "Function was missing from the original script",
+    ["Click Del"] = "Function was missing from the original script",
+    ["Dizzy"] = "Function is empty in the original script",
+    ["Flip"] = "Function is empty in the original script",
+    ["x100 Clones"] = "Function is empty in the original script",
+}
+
 local function createButton(text, parent)
     local button = Instance.new("TextButton")
-    button.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+    local unavailable = unavailableButtons[text] ~= nil
+    button.BackgroundColor3 = unavailable and Color3.fromRGB(105, 35, 35) or Color3.fromRGB(45, 45, 45)
     button.BorderSizePixel = 0
     button.Text = text
-    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.TextColor3 = unavailable and Color3.fromRGB(255, 190, 190) or Color3.fromRGB(255, 255, 255)
     button.TextSize = 14
     button.Font = Enum.Font.GothamSemibold
     button.Parent = parent
-    
+
+    if unavailable then
+        button:SetAttribute("UnavailableReason", unavailableButtons[text])
+        button.AutoButtonColor = false
+        button.Active = false
+        button.Selectable = false
+    end
+
     local buttonCorner = Instance.new("UICorner")
     buttonCorner.CornerRadius = UDim.new(0, 6)
     buttonCorner.Parent = button
-    
+
     button.MouseEnter:Connect(function()
-        game:GetService("TweenService"):Create(button, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(60, 60, 60)}):Play()
+        local color = unavailable and Color3.fromRGB(135, 45, 45) or Color3.fromRGB(60, 60, 60)
+        game:GetService("TweenService"):Create(button, TweenInfo.new(0.2), {BackgroundColor3 = color}):Play()
     end)
-    
+
     button.MouseLeave:Connect(function()
-        game:GetService("TweenService"):Create(button, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(45, 45, 45)}):Play()
+        local color = unavailable and Color3.fromRGB(105, 35, 35) or Color3.fromRGB(45, 45, 45)
+        game:GetService("TweenService"):Create(button, TweenInfo.new(0.2), {BackgroundColor3 = color}):Play()
     end)
-    
+
+    return button
+end
+
+local function createToggleButton(text, parent, callback)
+    local button = createButton(text, parent)
+    local enabled = false
+    button.Text = text .. " [OFF]"
+    button.MouseButton1Click:Connect(function()
+        enabled = callback()
+        button.Text = text .. (enabled and " [ON]" or " [OFF]")
+    end)
     return button
 end
 
@@ -381,67 +424,78 @@ local function slamGround()
     end
 end
 
-local function laserEyes()
-    local player = game.Players.LocalPlayer
-    if player.Character and player.Character:FindFirstChild("Head") then
-        local head = player.Character.Head
-        
-        local leftEye = Instance.new("Part")
-        leftEye.Size = Vector3.new(0.2, 0.2, 0.2)
-        leftEye.BrickColor = BrickColor.new("Really red")
-        leftEye.Material = Enum.Material.Neon
-        leftEye.CanCollide = false
-        leftEye.Anchored = true
-        leftEye.Parent = workspace
-        
-        local rightEye = leftEye:Clone()
-        rightEye.Parent = workspace
-        
-        local mouse = player:GetMouse()
-        
-        local connection
-        connection = game:GetService("RunService").RenderStepped:Connect(function()
-            local leftEyePos = head.CFrame * CFrame.new(-0.2, 0.2, -0.5)
-            local rightEyePos = head.CFrame * CFrame.new(0.2, 0.2, -0.5)
-            
-            leftEye.CFrame = leftEyePos
-            rightEye.CFrame = rightEyePos
-            
-            local ray = Ray.new(head.Position, (mouse.Hit.p - head.Position).Unit * 100)
-            local hit, position = workspace:FindPartOnRay(ray, player.Character)
-            
-            if hit then
-                local hitPlayer = game.Players:GetPlayerFromCharacter(hit.Parent)
-                if hitPlayer then
-                    hit.Parent:FindFirstChildOfClass("Humanoid").Health -= 10
-                end
-            end
-            
-            local leftBeam = Instance.new("Part")
-            leftBeam.Size = Vector3.new(0.2, 0.2, (position - leftEyePos.p).Magnitude)
-            leftBeam.CFrame = CFrame.new(leftEyePos.p, position) * CFrame.new(0, 0, -leftBeam.Size.Z/2)
-            leftBeam.BrickColor = BrickColor.new("Really red")
-            leftBeam.Material = Enum.Material.Neon
-            leftBeam.CanCollide = false
-            leftBeam.Anchored = true
-            leftBeam.Parent = workspace
-            
-            local rightBeam = leftBeam:Clone()
-            rightBeam.CFrame = CFrame.new(rightEyePos.p, position) * CFrame.new(0, 0, -rightBeam.Size.Z/2)
-            rightBeam.Parent = workspace
-            
-            task.delay(0.1, function()
-                leftBeam:Destroy()
-                rightBeam:Destroy()
-            end)
-        end)
-        
-        task.delay(10, function()
-            connection:Disconnect()
-            leftEye:Destroy()
-            rightEye:Destroy()
-        end)
+local laserEyesEnabled = false
+local laserEyesConnection = nil
+local laserEyesParts = {}
+
+local function stopLaserEyes()
+    laserEyesEnabled = false
+    if laserEyesConnection then laserEyesConnection:Disconnect(); laserEyesConnection = nil end
+    for _, part in ipairs(laserEyesParts) do
+        if part and part.Parent then part:Destroy() end
     end
+    table.clear(laserEyesParts)
+end
+
+local function laserEyes()
+    if laserEyesEnabled then
+        stopLaserEyes()
+        return false
+    end
+
+    local player = game.Players.LocalPlayer
+    local character = player.Character
+    local head = character and character:FindFirstChild("Head")
+    if not head then return false end
+
+    laserEyesEnabled = true
+    local leftEye = Instance.new("Part")
+    leftEye.Size = Vector3.new(0.2, 0.2, 0.2)
+    leftEye.BrickColor = BrickColor.new("Really red")
+    leftEye.Material = Enum.Material.Neon
+    leftEye.CanCollide = false
+    leftEye.Anchored = true
+    leftEye.Parent = workspace
+    local rightEye = leftEye:Clone()
+    rightEye.Parent = workspace
+    laserEyesParts = {leftEye, rightEye}
+
+    local mouse = player:GetMouse()
+    laserEyesConnection = game:GetService("RunService").RenderStepped:Connect(function()
+        if not laserEyesEnabled or player.Character ~= character or not head.Parent then
+            stopLaserEyes()
+            return
+        end
+        local leftEyePos = head.CFrame * CFrame.new(-0.2, 0.2, -0.5)
+        local rightEyePos = head.CFrame * CFrame.new(0.2, 0.2, -0.5)
+        leftEye.CFrame = leftEyePos
+        rightEye.CFrame = rightEyePos
+
+        local ray = Ray.new(head.Position, (mouse.Hit.p - head.Position).Unit * 100)
+        local hit, position = workspace:FindPartOnRay(ray, character)
+        if hit then
+            local hitPlayer = game.Players:GetPlayerFromCharacter(hit.Parent)
+            local targetHumanoid = hitPlayer and hit.Parent:FindFirstChildOfClass("Humanoid")
+            if targetHumanoid then targetHumanoid.Health -= 10 end
+        end
+
+        local leftBeam = Instance.new("Part")
+        leftBeam.Size = Vector3.new(0.2, 0.2, (position - leftEyePos.Position).Magnitude)
+        leftBeam.CFrame = CFrame.new(leftEyePos.Position, position) * CFrame.new(0, 0, -leftBeam.Size.Z/2)
+        leftBeam.BrickColor = BrickColor.new("Really red")
+        leftBeam.Material = Enum.Material.Neon
+        leftBeam.CanCollide = false
+        leftBeam.Anchored = true
+        leftBeam.Parent = workspace
+        local rightBeam = leftBeam:Clone()
+        rightBeam.CFrame = CFrame.new(rightEyePos.Position, position) * CFrame.new(0, 0, -rightBeam.Size.Z/2)
+        rightBeam.Parent = workspace
+        task.delay(0.1, function()
+            if leftBeam.Parent then leftBeam:Destroy() end
+            if rightBeam.Parent then rightBeam:Destroy() end
+        end)
+    end)
+    return true
 end
 
 local function throwPlayer()
@@ -618,21 +672,206 @@ local function nukeFist()
     end
 end
 
+local infiniteJumpEnabled = false
+local infiniteJumpConnection = nil
+
 local function infiniteJump()
-    local connection
-    connection = UserInputService.JumpRequest:Connect(function()
-        game.Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid"):ChangeState(Enum.HumanoidStateType.Jumping)
+    infiniteJumpEnabled = not infiniteJumpEnabled
+
+    if infiniteJumpEnabled then
+        if infiniteJumpConnection then
+            infiniteJumpConnection:Disconnect()
+        end
+
+        infiniteJumpConnection = UserInputService.JumpRequest:Connect(function()
+            local character = game.Players.LocalPlayer.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end)
+    elseif infiniteJumpConnection then
+        infiniteJumpConnection:Disconnect()
+        infiniteJumpConnection = nil
+    end
+end
+
+-- Toggleable local flight. WASD follows the camera; Space rises; Ctrl descends.
+local flyEnabled = false
+local flyConnection, flyBodyVelocity, flyBodyGyro, flyCharacter
+
+local function stopFly()
+    flyEnabled = false
+    if flyConnection then flyConnection:Disconnect(); flyConnection = nil end
+    if flyBodyVelocity then flyBodyVelocity:Destroy(); flyBodyVelocity = nil end
+    if flyBodyGyro then flyBodyGyro:Destroy(); flyBodyGyro = nil end
+
+    local character = game.Players.LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        humanoid.PlatformStand = false
+        humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
+end
+
+local function flyMode()
+    if flyEnabled then
+        stopFly()
+        return
+    end
+
+    local player = game.Players.LocalPlayer
+    local character = player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not root then
+        warn("Fly could not start: character or HumanoidRootPart is missing.")
+        return
+    end
+
+    flyEnabled = true
+    flyCharacter = character
+
+    flyBodyVelocity = Instance.new("BodyVelocity")
+    flyBodyVelocity.Name = "V3xFlyVelocity"
+    flyBodyVelocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+    flyBodyVelocity.P = 1e4
+    flyBodyVelocity.Velocity = Vector3.zero
+    flyBodyVelocity.Parent = root
+
+    flyBodyGyro = Instance.new("BodyGyro")
+    flyBodyGyro.Name = "V3xFlyGyro"
+    flyBodyGyro.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
+    flyBodyGyro.P = 1e4
+    flyBodyGyro.CFrame = workspace.CurrentCamera.CFrame
+    flyBodyGyro.Parent = root
+
+    flyConnection = game:GetService("RunService").RenderStepped:Connect(function()
+        if not flyEnabled or player.Character ~= flyCharacter or not root.Parent then
+            stopFly()
+            return
+        end
+
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+
+        local move = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += camera.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= camera.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.yAxis end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then
+            move -= Vector3.yAxis
+        end
+
+        flyBodyVelocity.Velocity = move.Magnitude > 0 and move.Unit * 65 or Vector3.zero
+        flyBodyGyro.CFrame = camera.CFrame
+        humanoid.PlatformStand = true
     end)
 end
 
-local function freecam() end
-local function flyMode() end
+-- Freecam controls the camera only: WASD, Space/Ctrl, Shift to move faster, mouse to aim.
+local freecamEnabled = false
+local freecamConnection = nil
+local freecamPosition = nil
+local freecamYaw, freecamPitch = 0, 0
+local freecamOldCameraType, freecamOldCameraSubject
+local freecamOldMouseBehavior, freecamOldMouseIconEnabled
 
+local function stopFreecam()
+    freecamEnabled = false
+    if freecamConnection then
+        freecamConnection:Disconnect()
+        freecamConnection = nil
+    end
+
+    local camera = workspace.CurrentCamera
+    if camera then
+        camera.CameraType = freecamOldCameraType or Enum.CameraType.Custom
+        if freecamOldCameraSubject then camera.CameraSubject = freecamOldCameraSubject end
+    end
+
+    UserInputService.MouseBehavior = freecamOldMouseBehavior or Enum.MouseBehavior.Default
+    if freecamOldMouseIconEnabled ~= nil then
+        UserInputService.MouseIconEnabled = freecamOldMouseIconEnabled
+    end
+end
+
+local function freecam()
+    if freecamEnabled then
+        stopFreecam()
+        return
+    end
+
+    local camera = workspace.CurrentCamera
+    if not camera then
+        warn("Freecam could not start: CurrentCamera is missing.")
+        return
+    end
+
+    freecamEnabled = true
+    freecamPosition = camera.CFrame.Position
+    local look = camera.CFrame.LookVector
+    freecamYaw = math.atan2(-look.X, -look.Z)
+    freecamPitch = math.asin(math.clamp(look.Y, -1, 1))
+
+    freecamOldCameraType = camera.CameraType
+    freecamOldCameraSubject = camera.CameraSubject
+    freecamOldMouseBehavior = UserInputService.MouseBehavior
+    freecamOldMouseIconEnabled = UserInputService.MouseIconEnabled
+
+    camera.CameraType = Enum.CameraType.Scriptable
+    UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+    UserInputService.MouseIconEnabled = false
+
+    freecamConnection = game:GetService("RunService").RenderStepped:Connect(function(dt)
+        if not freecamEnabled or not workspace.CurrentCamera then
+            stopFreecam()
+            return
+        end
+
+        local delta = UserInputService:GetMouseDelta()
+        freecamYaw -= delta.X * 0.0025
+        freecamPitch = math.clamp(freecamPitch - delta.Y * 0.0025, math.rad(-89), math.rad(89))
+        local rotation = CFrame.fromOrientation(freecamPitch, freecamYaw, 0)
+        local move = Vector3.zero
+
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += rotation.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= rotation.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += rotation.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= rotation.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.yAxis end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then
+            move -= Vector3.yAxis
+        end
+
+        local speed = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) and 100 or 35
+        if move.Magnitude > 0 then freecamPosition += move.Unit * speed * dt end
+        workspace.CurrentCamera.CFrame = CFrame.new(freecamPosition) * rotation
+    end)
+end
+
+game.Players.LocalPlayer.CharacterAdded:Connect(function()
+    if flyEnabled then stopFly() end
+end)
+
+local speedBoostEnabled = false
+local speedOriginalWalkSpeed = nil
 local function speedBoost()
     local player = game.Players.LocalPlayer
-    if player.Character and player.Character:FindFirstChild("Humanoid") then
-        player.Character.Humanoid.WalkSpeed = 100
+    local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return speedBoostEnabled end
+    if speedBoostEnabled then
+        humanoid.WalkSpeed = speedOriginalWalkSpeed or 16
+        speedOriginalWalkSpeed = nil
+        speedBoostEnabled = false
+    else
+        speedOriginalWalkSpeed = humanoid.WalkSpeed
+        humanoid.WalkSpeed = 100
+        speedBoostEnabled = true
     end
+    return speedBoostEnabled
 end
 
 local function superJump()
@@ -698,11 +937,103 @@ local function teleportToPlayer()
     end
 end
 
-local function slowMo()
-    game:GetService("RunService").RenderStepped:Connect(function()
-        game:GetService("ReplicatedStorage").SlowMotion:FireServer(0.5)
-        game:GetService("TweenService"):Create(workspace, TweenInfo.new(0.5), {TimeScale = 0.2}):Play()
+-- Noclip / free-fly movement (controlled by the existing GUI button)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+
+local noclipEnabled = false
+local noclipConnection = nil
+local flySpeed = 60
+local activeCharacter = nil
+local activeHumanoid = nil
+local activeRoot = nil
+local previousPlatformStand = false
+local previousAnchored = false
+
+local function getCharacterParts()
+    local character = player.Character
+    if not character then return nil, nil, nil end
+    return character, character:FindFirstChildOfClass("Humanoid"), character:FindFirstChild("HumanoidRootPart")
+end
+
+local function stopNoclip()
+    noclipEnabled = false
+
+    if noclipConnection then
+        noclipConnection:Disconnect()
+        noclipConnection = nil
+    end
+
+    if activeHumanoid and activeHumanoid.Parent then
+        activeHumanoid.PlatformStand = previousPlatformStand
+    end
+    if activeRoot and activeRoot.Parent then
+        activeRoot.Anchored = previousAnchored
+    end
+
+    activeCharacter = nil
+    activeHumanoid = nil
+    activeRoot = nil
+    return false
+end
+
+local function noclip()
+    if noclipEnabled then
+        return stopNoclip()
+    end
+
+    local character, humanoid, root = getCharacterParts()
+    if not character or not humanoid or not root then
+        return false
+    end
+
+    noclipEnabled = true
+    activeCharacter = character
+    activeHumanoid = humanoid
+    activeRoot = root
+    previousPlatformStand = humanoid.PlatformStand
+    previousAnchored = root.Anchored
+
+    humanoid.PlatformStand = true
+    root.Anchored = true
+
+    noclipConnection = RunService.RenderStepped:Connect(function(deltaTime)
+        if not noclipEnabled then return end
+
+        -- Keep the current character references valid after respawns.
+        if player.Character ~= activeCharacter or not activeCharacter.Parent then
+            stopNoclip()
+            return
+        end
+
+        local camera = workspace.CurrentCamera
+        if not camera or not activeRoot or not activeRoot.Parent then return end
+
+        local movement = Vector3.zero
+        local cameraForward = camera.CFrame.LookVector
+        local cameraRight = camera.CFrame.RightVector
+
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+            movement += cameraForward
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+            movement -= cameraForward
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+            movement -= cameraRight
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+            movement += cameraRight
+        end
+
+        if movement.Magnitude > 0 then
+            activeRoot.CFrame = activeRoot.CFrame + movement.Unit * (flySpeed * deltaTime)
+        end
     end)
+
+    return true
 end
 
 local function destroyServer()
@@ -782,27 +1113,40 @@ local function bounceEverything()
     end
 end
 
+local spinWorldEnabled = false
+local spinWorldConnection = nil
+local spinWorldParts = {}
 local function spinWorld()
-    local center = workspace.CurrentCamera.CFrame.Position
-    
+    if spinWorldEnabled then
+        spinWorldEnabled = false
+        if spinWorldConnection then spinWorldConnection:Disconnect(); spinWorldConnection = nil end
+        for part, originalPos in pairs(spinWorldParts) do
+            if part and part.Parent then part.Position = originalPos end
+        end
+        table.clear(spinWorldParts)
+        return false
+    end
+
+    local camera = workspace.CurrentCamera
+    if not camera then return false end
+    spinWorldEnabled = true
+    local center = camera.CFrame.Position
     for _, part in pairs(workspace:GetDescendants()) do
         if part:IsA("BasePart") and not part:IsDescendantOf(game.Players.LocalPlayer.Character) then
-            local originalPos = part.Position
-            local distance = (originalPos - center).Magnitude
-            
-            spawn(function()
-                while true do
-                    local angle = tick() % (math.pi * 2)
-                    part.Position = center + Vector3.new(
-                        math.cos(angle) * distance,
-                        originalPos.Y - center.Y,
-                        math.sin(angle) * distance
-                    )
-                    task.wait(0.01)
-                end
-            end)
+            spinWorldParts[part] = part.Position
         end
     end
+    spinWorldConnection = game:GetService("RunService").Heartbeat:Connect(function()
+        if not spinWorldEnabled then return end
+        local angle = tick() % (math.pi * 2)
+        for part, originalPos in pairs(spinWorldParts) do
+            if part and part.Parent then
+                local distance = (originalPos - center).Magnitude
+                part.Position = center + Vector3.new(math.cos(angle) * distance, originalPos.Y - center.Y, math.sin(angle) * distance)
+            end
+        end
+    end)
+    return true
 end
 
 local function deleteAllParts()
@@ -1088,26 +1432,41 @@ local function c00lkidRises()
     end
 end
 
+local glitchEnabled = false
+local glitchConnection = nil
+local glitchOriginals = {}
 local function glitchMode()
     local player = game.Players.LocalPlayer
-    
-    if player.Character then
-        spawn(function()
-            while true do
-                for _, part in pairs(player.Character:GetDescendants()) do
-                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-                        part.Transparency = math.random()
-                        part.Color = Color3.fromRGB(
-                            math.random(0, 255),
-                            math.random(0, 255),
-                            math.random(0, 255)
-                        )
-                    end
-                end
-                task.wait(0.1)
-            end
-        end)
+    if glitchEnabled then
+        glitchEnabled = false
+        if glitchConnection then glitchConnection:Disconnect(); glitchConnection = nil end
+        for part, original in pairs(glitchOriginals) do
+            if part and part.Parent then part.Color = original.Color; part.Transparency = original.Transparency end
+        end
+        table.clear(glitchOriginals)
+        return false
     end
+    local character = player.Character
+    if not character then return false end
+    glitchEnabled = true
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+            glitchOriginals[part] = {Color = part.Color, Transparency = part.Transparency}
+        end
+    end
+    glitchConnection = game:GetService("RunService").Heartbeat:Connect(function()
+        if not glitchEnabled or player.Character ~= character then
+            glitchMode()
+            return
+        end
+        for part in pairs(glitchOriginals) do
+            if part and part.Parent then
+                part.Transparency = math.random()
+                part.Color = Color3.fromRGB(math.random(0,255), math.random(0,255), math.random(0,255))
+            end
+        end
+    end)
+    return true
 end
 
 local function spawnCloneArmy()
@@ -1135,17 +1494,70 @@ local function spawnCloneArmy()
     end
 end
 
+local rainbowEnabled = false
+local rainbowOriginalColors = {}
+local rainbowConnection = nil
+
 local function rainbowChaos()
-    for _, part in pairs(workspace:GetDescendants()) do
-        if part:IsA("BasePart") then
-            spawn(function()
-                while true do
-                    part.Color = Color3.fromHSV(tick() % 1, 1, 1)
-                    task.wait(0.1)
-                end
-            end)
+    local player = game:GetService("Players").LocalPlayer
+
+    -- Toggle OFF: restore only parts that still belong to the same character.
+    if rainbowEnabled then
+        rainbowEnabled = false
+        if rainbowConnection then
+            rainbowConnection:Disconnect()
+            rainbowConnection = nil
+        end
+        for part, originalColor in pairs(rainbowOriginalColors) do
+            if part and part:IsA("BasePart") then
+                part.Color = originalColor
+            end
+        end
+        table.clear(rainbowOriginalColors)
+        return false
+    end
+
+    local targetCharacter = player.Character
+    if not targetCharacter or not targetCharacter:IsA("Model") then
+        return false
+    end
+
+    -- Build a whitelist from this player's character only. No workspace scan.
+    local characterParts = {}
+    for _, descendant in ipairs(targetCharacter:GetDescendants()) do
+        if descendant:IsA("BasePart")
+            and descendant.Name ~= "HumanoidRootPart"
+            and descendant:IsDescendantOf(targetCharacter) then
+            characterParts[#characterParts + 1] = descendant
+            rainbowOriginalColors[descendant] = descendant.Color
         end
     end
+
+    if #characterParts == 0 then
+        table.clear(rainbowOriginalColors)
+        return false
+    end
+
+    rainbowEnabled = true
+    local RunService = game:GetService("RunService")
+    local hue = 0
+    rainbowConnection = RunService.RenderStepped:Connect(function(dt)
+        -- Stop if the player respawns; never retarget the map or another model.
+        if not rainbowEnabled or player.Character ~= targetCharacter then
+            rainbowChaos()
+            return
+        end
+
+        hue = (hue + dt * 0.35) % 1
+        local color = Color3.fromHSV(hue, 1, 1)
+        for _, part in ipairs(characterParts) do
+            if part and part.Parent and part:IsA("BasePart")
+                and part:IsDescendantOf(targetCharacter) then
+                part.Color = color
+            end
+        end
+    end)
+    return true
 end
 
 local function jumpscareLoL()
@@ -1227,6 +1639,16 @@ local function dizzyEffect() end
 local function worldFlip() end
 local function cloneYourselfX100() end
 
+-- Safe placeholders for callbacks that were referenced but never implemented.
+-- Their corresponding buttons are tinted red above.
+local function partSpawner()
+    warn("Spawn Parts is unavailable: the original script did not define it.")
+end
+
+local function clickDestroy()
+    warn("Click Del is unavailable: the original script did not define it.")
+end
+
 for i, pageName in ipairs(pages) do
     if pageName == "Combat" then
         -- Combat stuff
@@ -1236,7 +1658,7 @@ for i, pageName in ipairs(pages) do
         createButton("Fire Punch", pageFrames[i]).MouseButton1Click:Connect(firePunch)
         createButton("Ban Hammer", pageFrames[i]).MouseButton1Click:Connect(banHammer)
         createButton("Slam", pageFrames[i]).MouseButton1Click:Connect(slamGround)
-        createButton("Laser Eyes", pageFrames[i]).MouseButton1Click:Connect(laserEyes)
+        createToggleButton("Laser Eyes", pageFrames[i], laserEyes)
         createButton("Throw", pageFrames[i]).MouseButton1Click:Connect(throwPlayer)
         createButton("Boom Punch", pageFrames[i]).MouseButton1Click:Connect(explodePunch)
         createButton("Nuke Fist", pageFrames[i]).MouseButton1Click:Connect(nukeFist)
@@ -1245,14 +1667,14 @@ for i, pageName in ipairs(pages) do
         createButton("Inf Jump", pageFrames[i]).MouseButton1Click:Connect(infiniteJump)
         createButton("Freecam", pageFrames[i]).MouseButton1Click:Connect(freecam)
         createButton("Fly", pageFrames[i]).MouseButton1Click:Connect(flyMode)
-        createButton("Speed", pageFrames[i]).MouseButton1Click:Connect(speedBoost)
+        createToggleButton("Speed", pageFrames[i], speedBoost)
         createButton("High Jump", pageFrames[i]).MouseButton1Click:Connect(superJump)
         createButton("TP Forward", pageFrames[i]).MouseButton1Click:Connect(teleportForward)
         createButton("To Lobby", pageFrames[i]).MouseButton1Click:Connect(teleportToLobby)
         createButton("Invis", pageFrames[i]).MouseButton1Click:Connect(invisible)
         createButton("Visible", pageFrames[i]).MouseButton1Click:Connect(visible)
         createButton("TP to Player", pageFrames[i]).MouseButton1Click:Connect(teleportToPlayer)
-        createButton("Slow-Mo", pageFrames[i]).MouseButton1Click:Connect(slowMo)
+        createToggleButton("Noclip", pageFrames[i], noclip)
     elseif pageName == "Server" then
         -- Server trolling
         createButton("Crash", pageFrames[i]).MouseButton1Click:Connect(destroyServer)
@@ -1262,7 +1684,7 @@ for i, pageName in ipairs(pages) do
         createButton("Anchor All", pageFrames[i]).MouseButton1Click:Connect(anchorChaos)
         createButton("Part Rain", pageFrames[i]).MouseButton1Click:Connect(rainParts)
         createButton("Bouncy", pageFrames[i]).MouseButton1Click:Connect(bounceEverything)
-        createButton("Spin All", pageFrames[i]).MouseButton1Click:Connect(spinWorld)
+        createToggleButton("Spin All", pageFrames[i], spinWorld)
         createButton("Delete All", pageFrames[i]).MouseButton1Click:Connect(deleteAllParts)
         createButton("No Gravity", pageFrames[i]).MouseButton1Click:Connect(breakGravity)
     elseif pageName == "Utility" then
@@ -1277,9 +1699,9 @@ for i, pageName in ipairs(pages) do
         createButton("Change Name", pageFrames[i]).MouseButton1Click:Connect(nameChanger)
     elseif pageName == "Secret" then
         -- Hidden features
-        createButton("Glitch", pageFrames[i]).MouseButton1Click:Connect(glitchMode)
+        createToggleButton("Glitch", pageFrames[i], glitchMode)
         createButton("Army", pageFrames[i]).MouseButton1Click:Connect(spawnCloneArmy)
-        createButton("Rainbow", pageFrames[i]).MouseButton1Click:Connect(rainbowChaos)
+        createToggleButton("Rainbow", pageFrames[i], rainbowChaos)
         createButton("BOO!", pageFrames[i]).MouseButton1Click:Connect(jumpscareLoL)
         createButton("Error Flood", pageFrames[i]).MouseButton1Click:Connect(scriptErrorFlood)
         createButton("Dizzy", pageFrames[i]).MouseButton1Click:Connect(dizzyEffect)
